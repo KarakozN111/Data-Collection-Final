@@ -1,0 +1,15 @@
+services:
+  airflow:
+    build: .
+    command: standalone
+    ports:
+      - "8080:8080"
+    shm_size: "1gb"
+    environment:
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/project
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"
+      PYTHONPATH: /opt/airflow/project
+    volumes:
+      - ./:/opt/airflow/project
+      - ./logs:/opt/airflow/logs

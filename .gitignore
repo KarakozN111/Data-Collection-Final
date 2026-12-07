@@ -3,3 +3,6 @@ __pycache__/
 data/debug/
 .venv/
 .DS_Store
+logs/*
+!logs/.gitkeep
+data/*.db
