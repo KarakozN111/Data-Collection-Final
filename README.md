@@ -1,59 +1,65 @@
-# MUBI films pipeline
+# MUBI Film Data Pipeline
+
+A data pipeline "from website to database": it scrapes films from the MUBI catalog with Playwright,
+cleans the data with pandas, stores it in SQLite and runs every day with Apache Airflow.
 
 ## Website
-MUBI (https://mubi.com/en/films) is a JavaScript-rendered film catalogue.
-Posters load while scrolling and the list is paginated, so Playwright is used.
+MUBI (https://mubi.com/en/films) is a film streaming service with a catalog of art-house and classic films.
+The catalog is rendered by JavaScript: without JavaScript the page shows no film cards, and the page
+buttons change the list without reloading the page. Because of this a real browser is needed, so the
+project uses Playwright with headless Chromium.
 
-## Run scraping without Airflow
+For every film we collect the title, director, country, year, duration, genres, rating, number of ratings,
+critic rating, popularity, synopsis and links. One run gives 264 films.
+
+## Project structure
+    airflow_dag.py          Airflow DAG: scrape, clean, load (daily, with retries)
+    Dockerfile              Airflow 3.0.2 image with Playwright and Chromium
+    docker-compose.yml      starts Airflow in Docker
+    requirements.txt        Python libraries
+    src/list_scraper.py     scrapes the film list from the catalog
+    src/details_scraper.py  scrapes the page of every film
+    src/scraper.py          scrape(): list and details, saves data/raw_films.csv
+    src/cleaner.py          clean(): saves data/clean_films.csv
+    src/loader.py           load(): writes the films into data/output.db
+    sql/create_table.sql    schema of the table films
+    data/                   csv files and the database output.db
+
+## How to run scraping
     pip install -r requirements.txt
     playwright install chromium
-    python -c "from src.scraper import scrape; print(scrape())"
+    python -m src.scraper          # film list and film pages, saves data/raw_films.csv
+    python -m src.cleaner          # saves data/clean_films.csv
+    python -m src.loader           # writes the films into data/output.db
 
-## Film list scraping 
-`src/list_scraper.py` opens the catalogue, goes through the pages and saves
-title, director, country, year, link and poster of every film to `data/film_list.csv`.
+Useful options:
 
-    python -m src.list_scraper                   # about 260 films
-    python -m src.list_scraper --target 300      # more films
+    python -m src.list_scraper --target 300       # collect more films
+    python -m src.details_scraper --limit 10      # quick test on 10 films
 
-## Film details scraping 
-`src/details_scraper.py` opens the page of every film from `data/film_list.csv` and reads the data
-from the page JSON (`__NEXT_DATA__`, fallback JSON-LD): year, duration, genres, directors, countries,
-rating (0-10 and 0-5), number of ratings, critic rating, popularity, age rating and more.
-A page that does not load is tried 3 times; after that the film is skipped and written to the log
-and to `data/failed_films.csv`.
+## How to run Airflow
+Docker Desktop must be running.
 
-`src/scraper.py` has `scrape()`: list scraping + details scraping -> `data/raw_films.csv`
-(raw values, 37 columns, `details_status` = ok / failed). It returns the path of this file.
+    docker compose build      # first time 5 to 15 minutes, Chromium is downloaded
+    docker compose up         # starts Airflow
 
-    python -m src.details_scraper --limit 10     # quick test on 10 films
-    python -m src.scraper --use-existing-list    # details for data/film_list.csv -> data/raw_films.csv
-    python -m src.scraper                        # list + details, the same as the Airflow task
+Open http://localhost:8080 (no login is needed), find the DAG mubi_films_pipeline,
+turn it on and press Trigger. Stop Airflow with `docker compose stop`.
 
-## Cleaning and loading
-`src/cleaner.py` has `clean()`: `data/raw_films.csv` -> `data/clean_films.csv`.
-It removes duplicates by slug, fills missing fields from the catalog card, turns critic rating 0
-into NULL (no critic reviews), puts genres and countries in one format ("Drama, Romance"),
-and converts year, duration and counts to int and ratings to float.
+The DAG runs three tasks in order: scrape_films, clean_films, load_films.
+It runs once a day (@daily). A failed task is retried 2 times with a 5 minute pause.
+Every task writes the number of records to its log.
 
-`src/loader.py` has `load()`: creates the table from `sql/create_table.sql` and writes the films
-to `data/output.db` with `INSERT ... ON CONFLICT(slug) DO UPDATE`, so a re-run updates
-films instead of adding copies.
+## Database
+The file data/output.db has the table films. The schema is in sql/create_table.sql:
+slug is the PRIMARY KEY, and every column has a type and CHECK constraints.
+A second run of the DAG updates the films that are already in the table, so it adds no duplicates.
 
-    python -m src.cleaner     # data/raw_films.csv -> data/clean_films.csv
-    python -m src.loader      # data/clean_films.csv -> data/output.db, table films
-    
-## Run Airflow
-    docker compose build
-    docker compose up
-
-Open http://localhost:8080, find the DAG mubi_films_pipeline,
-unpause it and press Trigger. Task logs show record counts.
+    sqlite3 data/output.db "SELECT COUNT(*) FROM films;"
 
 ## Expected output
-- data/film_list.csv: film list from the catalogue
-- data/raw_films.csv: raw records (list + film pages)
-- data/failed_films.csv: film pages that could not be loaded
-- cleaned csv with at least 200 records
-- data/output.db with table films (PRIMARY KEY slug), no duplicates on re-run
-- DAG run with three successful tasks: scrape, clean, load
+- data/film_list.csv: 264 films from the catalog
+- data/raw_films.csv: raw data, 264 rows and 37 columns
+- data/clean_films.csv: clean data, 264 rows and 27 columns
+- data/output.db: table films with 264 rows, no duplicates
+- a DAG run in Airflow with three successful tasks and the number of records in every log
