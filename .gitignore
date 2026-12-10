@@ -5,4 +5,3 @@ data/debug/
 .DS_Store
 logs/*
 !logs/.gitkeep
-data/*.db
