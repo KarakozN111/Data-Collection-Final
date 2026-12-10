@@ -30,6 +30,19 @@ and to `data/failed_films.csv`.
     python -m src.scraper --use-existing-list    # details for data/film_list.csv -> data/raw_films.csv
     python -m src.scraper                        # list + details, the same as the Airflow task
 
+## Cleaning and loading
+`src/cleaner.py` has `clean()`: `data/raw_films.csv` -> `data/clean_films.csv`.
+It removes duplicates by slug, fills missing fields from the catalog card, turns critic rating 0
+into NULL (no critic reviews), puts genres and countries in one format ("Drama, Romance"),
+and converts year, duration and counts to int and ratings to float.
+
+`src/loader.py` has `load()`: creates the table from `sql/create_table.sql` and writes the films
+to `data/output.db` with `INSERT ... ON CONFLICT(slug) DO UPDATE`, so a re-run updates
+films instead of adding copies.
+
+    python -m src.cleaner     # data/raw_films.csv -> data/clean_films.csv
+    python -m src.loader      # data/clean_films.csv -> data/output.db, table films
+    
 ## Run Airflow
     docker compose build
     docker compose up
